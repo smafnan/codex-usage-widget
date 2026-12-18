@@ -19,10 +19,11 @@ for arch in arm64 x86_64; do
   xcrun swiftc -O -swift-version 5 -target "$arch-apple-macos13.0" mac/*.swift -o "$work/$arch"
 done
 lipo -create "$work/arm64" "$work/x86_64" -output "$bin"
-lipo -verify_arch arm64 x86_64 "$bin"
+lipo "$bin" -verify_arch arm64 x86_64
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 "$bin" --check
+CODEX_HOME="$work/test-home" "$bin" --test-panel
 ln -s /Applications "$work/image/Applications"
 dmg=out/CodexPulse-macOS-Universal.dmg
 hdiutil create -ov -volname "Codex Pulse" -srcfolder "$work/image" -format UDZO "$dmg"

@@ -211,4 +211,16 @@ let app = NSApplication.shared
 let delegate = Delegate()
 app.setActivationPolicy(.accessory)
 app.delegate = delegate
+if CommandLine.arguments.contains("--test-panel") {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        let expanded = delegate.window.frame.height
+        precondition(delegate.window.isVisible && expanded > 100)
+        delegate.model.compact = true
+        delegate.model.layout()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            precondition(delegate.window.frame.height < expanded && delegate.window.frame.height > 30)
+            exit(0)
+        }
+    }
+}
 app.run()
