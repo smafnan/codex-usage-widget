@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=smafnan.CodexPulse
 AppName=Codex Pulse
-AppVersion=1.0.0
+AppVersion=1.1.0
 AppPublisher=smafnan
 AppPublisherURL=https://github.com/smafnan/codex-usage-widget
 DefaultDirName={localappdata}\Programs\Codex Pulse

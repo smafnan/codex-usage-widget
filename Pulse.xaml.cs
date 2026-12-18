@@ -14,13 +14,15 @@ using Path=System.IO.Path;
 
 public partial class Pulse:Window
 {
-    record Settings(double X,double Y,bool Compact,bool Pinned,bool Absolute);
+    record Settings(double X,double Y,bool Compact,bool Pinned,bool Absolute,bool Locked=false,bool AllDesktops=true);
     readonly string prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexPulse","settings.json");
     readonly Source source=new();
-    readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(10)};
+    readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
     Forms.NotifyIcon? tray;
     Snapshot? data;
-    bool compact,absolute,busy,failed;
+    bool allDesktops=true;
+    int pinAttempts;
+    bool compact,absolute,busy,failed,locked;
     const string Mint="#71F2CB", Violet="#B6A2FF", Muted="#AAB6CB", Amber="#FFBE74";
     static Brush ColorOf(string hex)=>(Brush)new BrushConverter().ConvertFromString(hex)!;
     static TextBlock Label(string text,double size,string color,bool bold=false)=>new(){
@@ -67,6 +69,7 @@ public partial class Pulse:Window
     void Render()
     {
         var now=DateTimeOffset.Now;
+        lastRender=now;
         Rows.Children.Clear();
         Insight.Visibility=Visibility.Collapsed;
         Body.Visibility=TitleRow.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
@@ -87,9 +90,9 @@ public partial class Pulse:Window
             Add(s.Primary,Mint);
             Add(s.Secondary,Violet);
             var age=now-s.At;
-            Status.Text="Snapshot · "+(age.TotalMinutes<1?"just now":Duration(age)+" ago");
+            ShowAge(age);
             Status.ToolTip=s.At.LocalDateTime.ToString("f");
-            Dot.Fill=ColorOf(age.TotalMinutes>15?Amber:Mint);
+
         }
         else
         {
@@ -105,29 +108,55 @@ public partial class Pulse:Window
         if(tray!=null)tray.Text=data==null?"Waiting for Codex":"Codex Pulse · "+Mini.Text.Trim()+" left";
     }
 
+    void ShowAge(TimeSpan age){
+        Status.Text="Snapshot · "+(age.TotalSeconds<1?"just now":age.TotalMinutes<1?$"{(int)age.TotalSeconds}s ago":
+            age.TotalHours<1?$"{age.Minutes}m {age.Seconds:00}s ago":Duration(age)+" ago");
+        Dot.Fill=ColorOf(age.TotalMinutes>15?Amber:Mint);
+        Mini.ToolTip="Remaining · "+Status.Text;
+    }
+    DateTimeOffset lastRender;
     async Task Update(bool force=false){
         if(busy)return;
         busy=true;
+        var old=data;
+        var wasFailed=failed;
         try{data=await Task.Run(()=>source.Load(force));failed=false;}
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){failed=true;data=null;}
         finally{busy=false;}
+        var now=DateTimeOffset.Now;
+        if(!force && old==data && failed==wasFailed && now.Minute==lastRender.Minute &&
+           now-lastRender<TimeSpan.FromMinutes(1) && now>=lastRender &&
+           !Crossed(data?.Primary) && !Crossed(data?.Secondary)){
+            if(data!=null)ShowAge(now-data.At);
+            return;
+        }
+        bool Crossed(Limit? l)=>l!=null && l.Reset>lastRender && l.Reset<=now;
+        lastRender=now;
         Render();
+        Clamp();
     }
     void Save(){
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(prefs)!);
-            File.WriteAllText(prefs,JsonSerializer.Serialize(new Settings(Left,Top,compact,Topmost,absolute)));
+            File.WriteAllText(prefs,JsonSerializer.Serialize(new Settings(Left,Top,compact,Topmost,absolute,locked,allDesktops)));
         }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
     }
     void Clamp(){
         UpdateLayout();
-        var a=SystemParameters.WorkArea;
-        Left=Math.Max(a.Left,Math.Min(a.Right-Width,Left));
-        Top=Math.Max(a.Top,Math.Min(a.Bottom-ActualHeight,Top));
+        if(!IsVisible || !IsLoaded)return;
+        var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        var area=Forms.Screen.FromHandle(handle).WorkingArea;
+        var origin=PointToScreen(new Point(0,0));
+        var end=PointToScreen(new Point(ActualWidth,ActualHeight));
+        var dpi=VisualTreeHelper.GetDpi(this);
+        Left+=Fit(origin.X,end.X-origin.X,area.Left,area.Right)/dpi.DpiScaleX;
+        Top+=Fit(origin.Y,end.Y-origin.Y,area.Top,area.Bottom)/dpi.DpiScaleY;
     }
+    internal static double Fit(double start,double size,double low,double high)=>
+        Math.Clamp(start,low,Math.Max(low,high-size))-start;
     void Drag(object sender,MouseButtonEventArgs e){
         if(e.ClickCount==2)Toggle(sender,e);
-        else {DragMove();Save();}
+        else if(!locked && e.LeftButton==MouseButtonState.Pressed){DragMove();Clamp();Save();}
     }
     void Toggle(object sender,RoutedEventArgs e){compact=!compact;Render();Clamp();Save();}
     void PinClick(object sender,RoutedEventArgs e){Topmost=!Topmost;Render();Save();}
@@ -140,19 +169,39 @@ public partial class Pulse:Window
             entry.Click+=(_,_)=>act();
             menu.Items.Add(entry);
         }
+        Item(locked?"Unlock position":"Lock position",()=>{locked=!locked;Save();});
+        var across=new MenuItem{Header="Show on all desktops",IsCheckable=true,
+            IsChecked=DesktopPin.Apply(Handle,null)??allDesktops};
+        across.Click+=(_,_)=>{
+            var desired=across.IsChecked;
+            if(DesktopPin.Apply(Handle,desired)==desired){
+                allDesktops=desired;
+                Save();
+            }else{
+                MessageBox.Show(this,"Windows could not update desktop pinning. Use Win + Tab and right-click Codex Pulse to change it in Task View.","Codex Pulse");
+            }
+        };
+        menu.Items.Add(across);
         Item(absolute?"Show countdowns":"Show local reset times",()=>{absolute=!absolute;Render();Save();});
         Item("Hide to tray",Hide);
         Item("Quit Codex Pulse",Close);
         menu.IsOpen=true;
     }
 
+    IntPtr Handle=>new System.Windows.Interop.WindowInteropHelper(this).Handle;
+    void EnsureDesktopPin(){
+        if(IsVisible && allDesktops && pinAttempts>0){
+            pinAttempts--;
+            if(DesktopPin.Apply(Handle,true)==true)pinAttempts=0;
+        }
+    }
     public Pulse(){
         InitializeComponent();
         Left=SystemParameters.WorkArea.Right-Width-22;
         Top=SystemParameters.WorkArea.Top+24;
         try{
             if(File.Exists(prefs)&&JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefs)) is {} p)
-                (Left,Top,compact,Topmost,absolute)=(p.X,p.Y,p.Compact,p.Pinned,p.Absolute);
+                (Left,Top,compact,Topmost,absolute,locked,allDesktops)=(p.X,p.Y,p.Compact,p.Pinned,p.Absolute,p.Locked,p.AllDesktops);
         }catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException){}
         Render();
         Loaded+=async(_,_)=>{await Update(true);Clamp();};
@@ -161,8 +210,14 @@ public partial class Pulse:Window
             if(e.Key==Key.Escape)Hide();
             if(e.Key==Key.C)Toggle(this,e);
         };
-        timer.Tick+=async(_,_)=>{if(IsVisible)await Update();};
-        Closed+=(_,_)=>{timer.Stop();tray?.Dispose();};
+        IsVisibleChanged+=(_,_)=>{
+            if(IsVisible){
+                pinAttempts=5;
+                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(EnsureDesktopPin));
+            }
+        };
+        timer.Tick+=async(_,_)=>{if(IsVisible){EnsureDesktopPin();await Update();}};
+        Closed+=(_,_)=>{timer.Stop();source.Dispose();tray?.Dispose();};
     }
     void StartTray(){
         var menu=new Forms.ContextMenuStrip();
@@ -188,6 +243,8 @@ public partial class Pulse:Window
     }
     [STAThread] public static int Main(string[] args){
         var app=new Application();
+        if(args is ["--pin-status",var raw] && long.TryParse(raw,out var target))
+            return DesktopPin.Apply(new IntPtr(target),null) switch{true=>0,false=>1,null=>2};
         if(args is ["--check"]){
             var p=new Pulse();
             var now=DateTimeOffset.Now;

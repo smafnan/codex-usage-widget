@@ -45,9 +45,17 @@ To update, quit Pulse and install the newer release. To remove it, quit from the
 
 - **Remaining** shows the percentage available in each reported window. The bars turn amber at 25% and red at 10%. A dash means the last known reset has passed.
 - **Weekly pace** compares the share used with the share of the week elapsed. If 60% of the week has passed and you used 45%, you are 15 percentage points under pace. This assumes evenly distributed use.
-- **Snapshot age** tells you when Codex last reported limits. Pulse checks for changed files every ten seconds while visible. Refresh rereads local data. It cannot request fresh limits from the service.
+- **Snapshot age** tells you when Codex last reported limits. Pulse checks for changed files every second on Windows and every ten seconds on macOS while visible. Refresh rereads local data. It cannot request fresh limits from the service.
 
 Drag the header to move, pin to keep the widget on top, and use the chevron to collapse it. The ellipsis menu switches between countdowns and local reset times. Restore a hidden widget from the Windows tray or Mac menu bar. On Windows, double-click the header or press **C** to collapse, **F5** to refresh and **Esc** to hide.
+
+### Keep Pulse in place on Windows (1.1+)
+
+Drag the header to the desired monitor. Click the pin until it is mint green to stay above regular windows. Choose **… → Lock position** to prevent dragging. Choose **Unlock position** to move again.
+
+Pulse automatically pins its window across Windows virtual desktops. Toggle **… → Show on all desktops** to keep it on just one desktop. The header pin independently controls always-on-top. Automatic pinning uses an undocumented Windows Shell interface that may change between Windows versions. If unavailable, press **Win + Tab**, right-click the Codex Pulse preview and enable **Show this window on all desktops**.
+
+The Windows widget checks for changes every second, while visible, using file notifications and a 30-second fallback scan. The age refers to the last recorded usage event. Unchanged data stays visible until its reported reset.
 
 ## Privacy
 

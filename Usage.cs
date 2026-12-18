@@ -39,19 +39,41 @@ record Snapshot(DateTimeOffset At, string Plan, Limit? Primary, Limit? Secondary
         catch(Exception e) when(e is JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException or FormatException or ArgumentException) {return null;}
     }
 }
-class Source
+class Source : IDisposable
 {
     readonly string folder=Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex"),"sessions");
+    FileSystemWatcher? watcher;
+    volatile bool dirty=true;
+    DateTime nextScan;
+    void Watch(){
+        if(watcher!=null)return;
+        var w=new FileSystemWatcher(folder){
+            IncludeSubdirectories=true,
+            NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size
+        };
+        w.Changed+=(_,_)=>dirty=true;
+        w.Created+=(_,_)=>dirty=true;
+        w.Deleted+=(_,_)=>dirty=true;
+        w.Renamed+=(_,_)=>dirty=true;
+        w.Error+=(_,_)=>dirty=true;
+        try{w.EnableRaisingEvents=true;watcher=w;}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){w.Dispose();}
+    }
+    public void Dispose()=>watcher?.Dispose();
     string? signature;
     Snapshot? cached;
     public Snapshot? Load(bool force)
     {
-        if(!Directory.Exists(folder)) return null;
+        if(!Directory.Exists(folder)){watcher?.Dispose();watcher=null;dirty=true;return null;}
+        Watch();
+        if(!force && watcher!=null && !dirty && DateTime.UtcNow<nextScan)return cached;
+        dirty=false;
         var files=new DirectoryInfo(folder).EnumerateFiles("*.jsonl",new EnumerationOptions{
             RecurseSubdirectories=true, AttributesToSkip=FileAttributes.ReparsePoint, IgnoreInaccessible=true
         }).OrderByDescending(f=>f.LastWriteTimeUtc).Take(12).ToList();
         var stamp=string.Join("|",files.Select(f=>$"{f.FullName}:{f.LastWriteTimeUtc.Ticks}:{f.Length}"));
+        nextScan=DateTime.UtcNow.AddSeconds(30);
         if(!force && stamp==signature) return cached;
         Snapshot? best=null;
         foreach(var f in files)
@@ -69,6 +91,7 @@ class Source
             catch(IOException){stamp=null;}
             catch(UnauthorizedAccessException){stamp=null;}
         }
+        if(stamp==null)dirty=true;
         signature=stamp;
         return cached=best;
     }
