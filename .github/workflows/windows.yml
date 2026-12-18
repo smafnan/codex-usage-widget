@@ -1,9 +1,11 @@
 ﻿name: Windows
 on:
   push:
+    branches: [main]
     paths-ignore: ['docs/**', '*.md', 'mac/**', '.github/workflows/mac.yml']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:

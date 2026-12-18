@@ -164,7 +164,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         host = NSHostingView(rootView: Card(model: model))
-        host.sizingOptions = []
+        host.sizingOptions = [.intrinsicContentSize]
         window.contentView = host
         window.center()
         window.setFrameAutosaveName("PulsePanel")
@@ -182,7 +182,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func resize() {
         window.level = model.pinned ? .floating : .normal
         var frame = window.frame
-        let height = host.fittingSize.height
+        host.layoutSubtreeIfNeeded()
+        let height = host.intrinsicContentSize.height
         frame.origin.y = frame.maxY - height
         frame.size = NSSize(width: 344, height: height)
         if let area = (window.screen ?? NSScreen.main)?.visibleFrame {
@@ -214,10 +215,12 @@ app.delegate = delegate
 if CommandLine.arguments.contains("--test-panel") {
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
         let expanded = delegate.window.frame.height
+        NSLog("Expanded height %f visible %d", expanded, delegate.window.isVisible ? 1 : 0)
         precondition(delegate.window.isVisible && expanded > 100)
         delegate.model.compact = true
         delegate.model.layout()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            NSLog("Compact height %f", delegate.window.frame.height)
             precondition(delegate.window.frame.height < expanded && delegate.window.frame.height > 30)
             exit(0)
         }

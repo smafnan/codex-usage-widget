@@ -1,0 +1,31 @@
+﻿name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+  mac:
+    uses: ./.github/workflows/mac.yml
+  publish:
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Publish both tested packages with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n windows -D out
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n macos -D out
+          cd out
+          sha256sum *.exe *.dmg > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "Codex Pulse $GITHUB_REF_NAME" \
+            --notes "Track Codex usage and reset times from local session logs. Windows x64 includes the runtime. The macOS 13+ disk image supports Apple Silicon and Intel. The Windows installer is unsigned. The Mac app is ad-hoc signed and has no Apple notarization. See the [installation and verification guide](https://github.com/$GITHUB_REPOSITORY#install) before opening." \
+            *.exe *.dmg SHA256SUMS.txt
