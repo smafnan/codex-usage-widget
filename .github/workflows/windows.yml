@@ -1,0 +1,37 @@
+﻿name: Windows
+on:
+  push:
+    paths-ignore: ['docs/**', '*.md', 'mac/**', '.github/workflows/mac.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=None -o publish
+      - name: Check parser and render views
+        run: |
+          $p = Start-Process ./publish/CodexPulse.exe -ArgumentList '--check' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Checks failed" }
+      - name: Build per-user installer
+        run: |
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' packaging/windows.iss
+      - name: Smoke test install and uninstall
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'PulseTest'
+          $p = Start-Process ./out/CodexPulse-Windows-x64-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Install failed" }
+          $p = Start-Process "$dir/CodexPulse.exe" -ArgumentList '--check' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installed checks failed" }
+          $p = Start-Process "$dir/unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path "$dir/CodexPulse.exe")) { throw "Uninstall failed" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows
+          path: out/*.exe
+          if-no-files-found: error
